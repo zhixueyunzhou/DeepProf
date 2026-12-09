@@ -1,0 +1,14 @@
+[project]
+name = "deepprof"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "zhixueyunzhou", email = "zhixueyunzhou@163.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.166.0",
+    "uvicorn>=0.56.0",
+]
+
