@@ -274,7 +274,7 @@ const faqs = [
             <h2 class="text-[20px] font-medium tracking-[-0.025em] text-black">学习原则</h2>
             <div class="mt-4 overflow-hidden rounded-xl border border-[#e5e5e5] bg-white">
               <p class="border-b border-[#e5e5e5] px-4 py-3.5 text-[12px] leading-5 text-[#525252]">
-                从一个具体问题开始，而不是从标准答案开始
+                从一个具体问题开始，而不是从现成答案开始
               </p>
               <p class="border-b border-[#e5e5e5] px-4 py-3.5 text-[12px] leading-5 text-[#525252]">
                 允许追问、停顿和反复，让理解按自己的节奏展开

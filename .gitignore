@@ -1,2 +1,9 @@
+
+# app
+*.pyc
+
+
+# ui
 ui/src/assets/prof_images
+
 

@@ -1,5 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import {
+  clearModelConfig,
+  loadModelConfig,
+  saveModelConfig,
+} from '@/data/modelConfig'
+import {
+  testModelConfig,
+  type ApiRuntimeConfig,
+  type ModelTestResult,
+} from '@/data/mentors'
 
 interface ProviderPreset {
   id: 'openai' | 'deepseek' | 'custom'
@@ -13,11 +23,12 @@ type SettingsSection = 'general' | 'data' | 'terms'
 
 const props = defineProps<{
   open: boolean
+  initialConfig?: ApiRuntimeConfig | null
 }>()
 
 const emit = defineEmits<{
   close: []
-  save: [config: { provider: string; model: string }]
+  save: [config: ApiRuntimeConfig]
   'delete-all-conversations': []
 }>()
 
@@ -59,6 +70,9 @@ const submitted = ref(false)
 const activeSection = ref<SettingsSection>('general')
 const allowUsageData = ref(false)
 const showDeleteConfirm = ref(false)
+const isTesting = ref(false)
+const testResult = ref<ModelTestResult | null>(null)
+const testError = ref('')
 
 const selectedProvider = computed(
   () => providers.find((provider) => provider.id === form.provider) ?? providers[0],
@@ -77,6 +91,9 @@ const isBaseUrlValid = computed(() => {
 
 const isModelValid = computed(() => Boolean(form.model.trim()))
 const canSave = computed(() => isBaseUrlValid.value && isModelValid.value)
+const canTest = computed(
+  () => canSave.value && Boolean(form.apiKey.trim()) && !isTesting.value,
+)
 
 function chooseProvider(provider: ProviderPreset) {
   form.provider = provider.id
@@ -91,14 +108,64 @@ function closeModal() {
   emit('close')
 }
 
+function currentConfig(): ApiRuntimeConfig {
+  return {
+    provider: selectedProvider.value?.name ?? '自定义',
+    baseUrl: form.baseUrl.trim(),
+    model: form.model.trim(),
+    apiKey: form.apiKey.trim() || undefined,
+  }
+}
+
+function applyConfig(config: ApiRuntimeConfig) {
+  const provider =
+    providers.find(
+      (item) =>
+        item.name === config.provider ||
+        (item.baseUrl && item.baseUrl === config.baseUrl),
+    ) ?? providers.find((item) => item.id === 'custom')
+
+  form.provider = provider?.id ?? 'custom'
+  form.baseUrl = config.baseUrl
+  form.model = config.model
+  form.apiKey = config.apiKey ?? ''
+  form.remember = true
+}
+
+async function runConnectionTest() {
+  submitted.value = true
+  testResult.value = null
+  testError.value = ''
+  if (!canTest.value) {
+    testError.value = form.apiKey.trim()
+      ? '请先填写有效的 API 地址和模型名称'
+      : '测试连接前请填写 API Key'
+    return
+  }
+
+  isTesting.value = true
+  try {
+    testResult.value = await testModelConfig(currentConfig())
+  } catch (error) {
+    testError.value =
+      error instanceof Error ? error.message : '模型服务连接失败'
+  } finally {
+    isTesting.value = false
+  }
+}
+
 function saveConfig() {
   submitted.value = true
   if (!canSave.value) return
 
-  emit('save', {
-    provider: selectedProvider.value?.name ?? '自定义',
-    model: form.model.trim(),
-  })
+  const config = currentConfig()
+  testError.value = ''
+  if (form.remember && !saveModelConfig(config)) {
+    testError.value = '浏览器无法保存配置，请检查隐私设置或关闭“记住配置”'
+    return
+  }
+  if (!form.remember) clearModelConfig()
+  emit('save', config)
 }
 
 function deleteAllConversations() {
@@ -121,7 +188,25 @@ watch(
     submitted.value = false
     activeSection.value = 'general'
     showDeleteConfirm.value = false
-    nextTick(() => baseUrlRef.value?.focus())
+    testResult.value = null
+    testError.value = ''
+    const savedConfig = loadModelConfig() ?? props.initialConfig
+    if (savedConfig) applyConfig(savedConfig)
+    nextTick(() => {
+      if (savedConfig) {
+        document.getElementById('settings-model-test')?.focus()
+      } else {
+        baseUrlRef.value?.focus()
+      }
+    })
+  },
+)
+
+watch(
+  () => [form.baseUrl, form.model, form.apiKey, form.provider],
+  () => {
+    testResult.value = null
+    testError.value = ''
   },
 )
 
@@ -280,7 +365,7 @@ onBeforeUnmount(() => {
                       </svg>
                     </span>
                     <p class="text-[11.5px] leading-5 text-[#525252]">
-                      请使用你有权访问的 API。密钥仅用于当前浏览器会话，不会上传到 DeepProf 服务器。
+                      请使用你有权访问的 API。密钥会随请求转发给模型服务，不会写入 DeepProf 后端存储；开启“记住配置”后会保存在当前浏览器。
                     </p>
                   </div>
 
@@ -419,17 +504,36 @@ onBeforeUnmount(() => {
                     <span>
                       <span class="block text-[11.5px] font-medium text-black">记住此设备上的配置</span>
                       <span class="mt-0.5 block text-[10.5px] leading-4 text-[#737373]">
-                        关闭后，刷新页面将需要重新填写。请勿在公共设备上保存 API Key。
+                        开启后保存在当前浏览器 localStorage；关闭后刷新页面需要重新填写。请勿在公共设备上保存 API Key。
                       </span>
                     </span>
                   </label>
+
+                  <div
+                    v-if="testResult"
+                    class="mt-3 flex items-start gap-2.5 rounded-xl border border-[#d4d4d4] bg-[#f5f5f5] px-3.5 py-3 text-[10.5px] leading-5 text-[#404040]"
+                    role="status"
+                  >
+                    <span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-[#16803c]" />
+                    <span>
+                      连接成功 · {{ testResult.model }} · {{ testResult.latencyMs }} ms
+                      <span class="block text-[#737373]">服务返回：{{ testResult.message }}</span>
+                    </span>
+                  </div>
+                  <div
+                    v-if="testError"
+                    class="mt-3 rounded-xl border border-[#d4d4d4] bg-[#fafafa] px-3.5 py-3 text-[10.5px] leading-5 text-[#525252]"
+                    role="alert"
+                  >
+                    {{ testError }}
+                  </div>
 
                   <div class="mt-4 flex items-center gap-2 border-t border-[#e5e5e5] pt-4 text-[10.5px] text-[#737373]">
                     <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                       <circle cx="10" cy="10" r="7.2" stroke="currentColor" stroke-width="1.35" />
                       <path d="M10 9v4.2M10 6.5v.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
                     </svg>
-                    不同服务商对浏览器请求的支持可能不同，部署时请根据服务商要求配置代理。
+                    对话请求由 FastAPI 后端代理；生产环境请使用 HTTPS，并优先通过服务端环境变量配置密钥。
                   </div>
                 </form>
 
@@ -573,9 +677,37 @@ onBeforeUnmount(() => {
               </button>
               <div v-if="activeSection === 'general'" class="flex items-center gap-2">
                 <span class="mr-1 flex items-center gap-1.5 text-[10.5px] text-[#8d928d]">
-                  <span class="h-1.5 w-1.5 rounded-full bg-[#a3a3a3]" />
-                  未连接
+                  <span
+                    class="h-1.5 w-1.5 rounded-full"
+                    :class="
+                      testResult
+                        ? 'bg-[#16803c]'
+                        : testError
+                          ? 'bg-[#a3a3a3]'
+                          : isTesting
+                            ? 'animate-pulse bg-[#525252]'
+                            : 'bg-[#a3a3a3]'
+                    "
+                  />
+                  {{
+                    isTesting
+                      ? '测试中'
+                      : testResult
+                        ? '已连接'
+                        : testError
+                          ? '连接失败'
+                          : '未测试'
+                  }}
                 </span>
+                <button
+                  id="settings-model-test"
+                  type="button"
+                  class="flex h-9 items-center rounded-full border border-[#d4d4d4] bg-white px-3.5 text-[11px] font-medium text-[#404040] hover:border-[#a3a3a3] hover:bg-[#fafafa] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50"
+                  :disabled="!canTest"
+                  @click="runConnectionTest"
+                >
+                  {{ isTesting ? '测试中…' : '测试连接' }}
+                </button>
                 <button
                   type="submit"
                   form="settings-general-form"

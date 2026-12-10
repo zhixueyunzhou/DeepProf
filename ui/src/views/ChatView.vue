@@ -3,6 +3,7 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
+  onMounted,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -13,7 +14,15 @@ import DeepProfMark from '@/components/DeepProfMark.vue'
 import MajorMentorAvatar from '@/components/MajorMentorAvatar.vue'
 import MentorPortraitPanel from '@/components/MentorPortraitPanel.vue'
 import MentorSelection from '@/components/MentorSelection.vue'
-import { majorMentors, type MentorProfile } from '@/data/mentors'
+import { loadModelConfig } from '@/data/modelConfig'
+import {
+  chatWithMentorStream,
+  fetchMajorMentors,
+  generateMentorProfile,
+  type ApiRuntimeConfig,
+  type ChatStreamMetrics,
+  type MentorProfile,
+} from '@/data/mentors'
 
 type MessageRole = 'user' | 'assistant'
 type WorkspaceView = 'chat' | 'mentors' | 'generator'
@@ -26,6 +35,7 @@ interface ChatMessage {
   id: number
   role: MessageRole
   content: string
+  metrics?: ChatStreamMetrics | null
 }
 
 interface RecentChat {
@@ -38,135 +48,7 @@ interface RecentChat {
   answer: string
 }
 
-const suggestionCards = [
-  {
-    eyebrow: '解释概念',
-    title: '把复杂问题讲得简单',
-    prompt: '用一个生活中的例子，向我解释傅里叶变换的核心思想。',
-    accent: 'bg-[#f5f5f5] text-[#0a0a0a]',
-    icon: 'sparkles',
-  },
-  {
-    eyebrow: '梳理思路',
-    title: '建立清晰的知识框架',
-    prompt: '帮我梳理机器学习中监督学习和无监督学习的主要区别。',
-    accent: 'bg-[#f5f5f5] text-[#404040]',
-    icon: 'layers',
-  },
-  {
-    eyebrow: '学习规划',
-    title: '制定可执行的学习计划',
-    prompt: '我想在 8 周内系统入门深度学习，请帮我制定一个学习计划。',
-    accent: 'bg-[#f5f5f5] text-[#262626]',
-    icon: 'route',
-  },
-] as const
-
-const mentorPromptMap: Record<string, string[]> = {
-  哲学: [
-    '用思想实验解释“自由意志”，并说明不同立场的主要分歧。',
-    '比较功利主义与义务论在道德判断上的核心差异。',
-    '帮我检查一段关于“存在的意义”的论证逻辑。',
-  ],
-  经济学: [
-    '用供求模型解释一项价格管制政策可能带来的影响。',
-    '分析利率变化会通过哪些路径影响普通家庭。',
-    '帮我读懂一篇计量经济学论文中的识别策略。',
-  ],
-  法学: [
-    '用请求权基础方法分析一个合同纠纷案例。',
-    '比较法律解释中目的解释与文义解释的适用边界。',
-    '帮我训练一段结构清晰的法律论证。',
-  ],
-  教育学: [
-    '用建构主义学习理论解释学生为什么会形成错误概念。',
-    '帮我设计一节以问题驱动的小组学习课。',
-    '如何判断一项教育实验是否真正有效？',
-  ],
-  文学: [
-    '细读一段文本，帮我分析意象与叙事视角。',
-    '比较两部作品如何处理“离开故乡”这一主题。',
-    '修改一段文学评论，让论点更集中、证据更充分。',
-  ],
-  历史学: [
-    '分析一场历史事件背后的长期结构与短期诱因。',
-    '比较两份立场不同的史料，应该如何处理它们的可信度？',
-    '帮我从选题、史料和论证三个层面规划一篇历史论文。',
-  ],
-  理学: [
-    '用直观的例子解释傅里叶变换到底在做什么。',
-    '从空间变换的角度解释矩阵乘法和特征向量。',
-    '帮我设计一个可以验证守恒定律的物理实验。',
-  ],
-  工学: [
-    '把 Transformer 的核心机制拆解成我能理解的工程模块。',
-    '帮我设计一个全栈项目，并说明关键技术选型。',
-    '我的系统响应很慢，应该如何定位和优化？',
-  ],
-  农学: [
-    '从生态系统角度分析一种作物病害的形成机制。',
-    '帮我设计一个田间对照实验并确定评价指标。',
-    '比较传统农业与精准农业在资源利用上的差异。',
-  ],
-  医学: [
-    '从病理机制出发解释一种常见疾病的临床表现。',
-    '帮我梳理一个病例中的关键鉴别诊断思路。',
-    '如何快速判断一篇临床研究论文的证据等级？',
-  ],
-  管理学: [
-    '用商业画布分析一家公司的价值创造逻辑。',
-    '帮我拆解一个组织协作效率低下的问题。',
-    '比较几种市场进入策略的风险与适用条件。',
-  ],
-  艺术学: [
-    '从形式、媒介和语境三个层面分析一件艺术作品。',
-    '帮我梳理现代主义设计的主要风格与思想变化。',
-    '我的创作缺少重点，应该怎样调整构图和叙事？',
-  ],
-}
-
-const recentChats = ref<RecentChat[]>([
-  {
-    id: 1,
-    title: '傅里叶变换的直观理解',
-    group: '今天',
-    category: '工学',
-    major: '电子信息工程',
-    prompt: '如何直观理解傅里叶变换？',
-    answer:
-      '可以把傅里叶变换想象成一套“声音拆解器”：它把一段复杂的信号拆成许多不同频率的简谐波。\n\n就像一道菜尝起来很复杂，但味觉能分辨出酸、甜、苦、咸等基本味道。傅里叶变换做的事情类似：它告诉我们，一个复杂信号里分别包含哪些频率，以及每种频率的强度是多少。\n\n如果你愿意，我们还可以从“转动向量”的几何角度继续深入。',
-  },
-  {
-    id: 2,
-    title: '优化我的研究计划',
-    group: '今天',
-    category: '管理学',
-    major: '工商管理',
-    prompt: '帮我优化一下硕士论文的研究计划。',
-    answer:
-      '可以把研究计划拆成四个更清晰的层次：研究问题、现有缺口、研究设计与预期贡献。\n\n先明确一个可以被验证的核心问题，再用文献说明这个问题的必要性。研究设计部分建议交代数据来源、对照方案和评价指标，最后将预期贡献对应回研究问题。',
-  },
-  {
-    id: 3,
-    title: '线性代数的几何直觉',
-    group: '过去 7 天',
-    category: '理学',
-    major: '数学与应用数学',
-    prompt: '矩阵乘法到底在几何上意味着什么？',
-    answer:
-      '矩阵描述的是空间变换。把一个向量乘以矩阵，就是让这个向量经历旋转、缩放、剪切或投影。\n\n多个矩阵相乘，则是在依次执行这些空间变换。理解这一点后，特征向量就能被看作在某个变换下方向保持不变的“骨架”。',
-  },
-  {
-    id: 4,
-    title: '如何高效阅读论文',
-    group: '过去 7 天',
-    category: '理学',
-    major: '信息与计算科学',
-    prompt: '怎样高效阅读一篇陌生的学术论文？',
-    answer:
-      '建议使用三遍阅读法：第一遍只读标题、摘要、图表和结论，判断论文是否值得继续；第二遍理解方法框架和实验设计；第三遍复现关键推导或结果，并记录可迁移的研究思路。',
-  },
-])
+const recentChats = ref<RecentChat[]>([])
 
 const sidebarCollapsed = ref(false)
 const searchQuery = ref('')
@@ -174,24 +56,28 @@ const draft = ref('')
 const messages = ref<ChatMessage[]>([])
 const activeChatId = ref<number | null>(null)
 const isThinking = ref(false)
+const isStreaming = ref(false)
 const chatSearchOpen = ref(false)
 const chatSearchInput = ref<HTMLInputElement | null>(null)
 const route = useRoute()
 const router = useRouter()
 const workspaceView = ref<WorkspaceView>(resolveWorkspaceView(route.query.view))
-const selectedMentorId = ref(majorMentors[0]?.id ?? '')
+const majorMentors = ref<MentorProfile[]>([])
+const selectedMentorId = ref('')
 const generatedMentor = ref<MentorProfile | null>(null)
 const mentorCategory = ref('全部学科')
 const mentorClass = ref('全部专业类')
 const mentorSearchQuery = ref('')
-const mentorCategoryOptions = [
+const mentorLoading = ref(true)
+const mentorLoadError = ref('')
+const mentorCategoryOptions = computed(() => [
   '全部学科',
-  ...new Set(majorMentors.map((mentor) => mentor.category)),
-]
+  ...new Set(majorMentors.value.map((mentor) => mentor.category)),
+])
 const mentorClassOptions = computed(() => [
   '全部专业类',
   ...new Set(
-    majorMentors
+    majorMentors.value
       .filter(
         (mentor) =>
           mentorCategory.value === '全部学科' || mentor.category === mentorCategory.value,
@@ -199,19 +85,46 @@ const mentorClassOptions = computed(() => [
       .map((mentor) => mentor.className),
   ),
 ])
+const emptyMentor: MentorProfile = {
+  id: '',
+  category: '',
+  className: '',
+  major: '',
+  name: '专业导师',
+  title: '正在载入',
+  personality: '',
+  tagline: '',
+  description: '',
+  greeting: '正在载入专业导师。',
+  methods: [],
+  focus: '',
+  avatarSeed: 0,
+  imageUrl: null,
+  styleLabel: '启发追问型',
+  styleTone: 'bg-[#f4f0e8] text-[#806342]',
+  suggestions: [],
+}
 const selectedMentor = computed<MentorProfile>(() => {
   if (generatedMentor.value?.id === selectedMentorId.value) return generatedMentor.value
-  return majorMentors.find((mentor) => mentor.id === selectedMentorId.value) ?? majorMentors[0]!
+  return (
+    majorMentors.value.find((mentor) => mentor.id === selectedMentorId.value) ??
+    majorMentors.value[0] ??
+    emptyMentor
+  )
 })
 const generatorName = ref('')
-const generatorDirection = ref('')
+const generatorMajorCode = ref('')
 const generatorStyle = ref('启发追问型')
+const generatorError = ref('')
+const isGeneratingMentor = ref(false)
 const apiConfigOpen = ref(false)
-const configuredApi = ref<{ provider: string; model: string } | null>(null)
+const configuredApi = ref<ApiRuntimeConfig | null>(loadModelConfig())
+const chatError = ref('')
 const composerRef = ref<HTMLTextAreaElement | null>(null)
 const scrollAreaRef = ref<HTMLDivElement | null>(null)
 let messageId = 0
-let responseTimer: ReturnType<typeof setTimeout> | undefined
+let requestSequence = 0
+let streamController: AbortController | null = null
 
 const filteredChats = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
@@ -234,15 +147,17 @@ const groupedChats = computed(() => {
 
 const emptySearch = computed(() => searchQuery.value.trim() && filteredChats.value.length === 0)
 
-const activeSuggestionCards = computed(() => {
-  const prompts = mentorPromptMap[selectedMentor.value.category]
-  if (!prompts) return suggestionCards
-
-  return suggestionCards.map((card, index) => ({
-    ...card,
-    prompt: prompts[index] ?? card.prompt,
-  }))
-})
+const suggestionAccents = [
+  'bg-[#f5f5f5] text-[#0a0a0a]',
+  'bg-[#f5f5f5] text-[#404040]',
+  'bg-[#f5f5f5] text-[#262626]',
+]
+const activeSuggestionCards = computed(() =>
+  selectedMentor.value.suggestions.map((suggestion, index) => ({
+    ...suggestion,
+    accent: suggestionAccents[index % suggestionAccents.length]!,
+  })),
+)
 
 watch(mentorCategory, () => {
   mentorClass.value = '全部专业类'
@@ -265,12 +180,12 @@ function resizeComposer() {
   composerRef.value.style.height = `${Math.min(composerRef.value.scrollHeight, 160)}px`
 }
 
-function scrollToBottom() {
+function scrollToBottom(behavior: ScrollBehavior = 'smooth') {
   nextTick(() => {
     if (!scrollAreaRef.value) return
     scrollAreaRef.value.scrollTo({
       top: scrollAreaRef.value.scrollHeight,
-      behavior: 'smooth',
+      behavior,
     })
   })
 }
@@ -293,24 +208,52 @@ function closeChatSearch() {
   searchQuery.value = ''
 }
 
-function newChat() {
-  if (responseTimer) clearTimeout(responseTimer)
+function cancelPendingResponse() {
+  requestSequence += 1
+  streamController?.abort()
+  streamController = null
   isThinking.value = false
+  isStreaming.value = false
+}
+
+async function loadMentors() {
+  mentorLoading.value = true
+  mentorLoadError.value = ''
+  try {
+    const mentors = await fetchMajorMentors()
+    majorMentors.value = mentors
+    if (!selectedMentorId.value || !mentors.some((mentor) => mentor.id === selectedMentorId.value)) {
+      selectedMentorId.value = mentors[0]?.id ?? ''
+    }
+    if (!generatorMajorCode.value) {
+      generatorMajorCode.value = selectedMentorId.value
+    }
+  } catch (error) {
+    mentorLoadError.value =
+      error instanceof Error ? error.message : '无法载入导师目录'
+  } finally {
+    mentorLoading.value = false
+  }
+}
+
+function newChat() {
+  cancelPendingResponse()
   messages.value = []
   activeChatId.value = null
   draft.value = ''
+  chatError.value = ''
   setWorkspaceView('chat')
   resetComposerHeight()
 }
 
 function deleteAllConversations() {
-  if (responseTimer) clearTimeout(responseTimer)
-  isThinking.value = false
+  cancelPendingResponse()
   recentChats.value = []
   messages.value = []
   activeChatId.value = null
   draft.value = ''
   searchQuery.value = ''
+  chatError.value = ''
   setWorkspaceView('chat')
   resetComposerHeight()
 }
@@ -322,9 +265,8 @@ function useSuggestion(prompt: string) {
 }
 
 function openRecentChat(chat: RecentChat) {
-  if (responseTimer) clearTimeout(responseTimer)
-  isThinking.value = false
-  const mentor = majorMentors.find((item) => item.major === chat.major)
+  cancelPendingResponse()
+  const mentor = majorMentors.value.find((item) => item.major === chat.major)
   if (!mentor) return
 
   generatedMentor.value = null
@@ -339,78 +281,72 @@ function openRecentChat(chat: RecentChat) {
 }
 
 function goToMentorSelection() {
-  if (responseTimer) clearTimeout(responseTimer)
-  isThinking.value = false
+  cancelPendingResponse()
   activeChatId.value = null
+  chatError.value = ''
   setWorkspaceView('mentors')
 }
 
 function selectMentor(mentor: MentorProfile) {
-  if (responseTimer) clearTimeout(responseTimer)
+  cancelPendingResponse()
   generatedMentor.value = null
   selectedMentorId.value = mentor.id
   messages.value = []
   activeChatId.value = null
   draft.value = ''
+  chatError.value = ''
   setWorkspaceView('chat')
   focusComposer()
 }
 
 function openGenerator() {
-  if (responseTimer) clearTimeout(responseTimer)
-  isThinking.value = false
+  cancelPendingResponse()
+  generatorError.value = ''
   setWorkspaceView('generator')
 }
 
-function generateMentor() {
-  const name = generatorName.value.trim() || '知远导师'
-  const direction = generatorDirection.value.trim() || '跨学科学习'
-  const style = generatorStyle.value
-  generatedMentor.value = {
-    id: 'generated-mentor',
-    category: direction,
-    className: '自定义导师',
-    major: direction,
-    majorCode: 'CUSTOM',
-    name,
-    title: `${style.replace('型', '')}导师`,
-    personality: '开放、耐心、善于追问',
-    tagline: `围绕${direction}展开对话`,
-    description: `一位按照你的描述生成的${direction}学习伙伴`,
-    greeting: `你好，我是${name}。我们从你在${direction}中真正想弄明白的问题开始吧`,
-    methods: ['问题拆解', '连续追问'],
-    focus: direction,
-    avatarSeed: 12,
-    styleLabel: style,
-    styleTone: 'bg-[#f5f5f5] text-[#262626]',
+async function generateMentor() {
+  generatorError.value = ''
+  if (!generatorMajorCode.value) {
+    generatorError.value = '请选择一个专业'
+    return
   }
-  selectedMentorId.value = generatedMentor.value.id
-  messages.value = []
-  activeChatId.value = null
-  draft.value = ''
-  setWorkspaceView('chat')
-  focusComposer()
+
+  isGeneratingMentor.value = true
+  try {
+    const profile = await generateMentorProfile({
+      majorCode: generatorMajorCode.value,
+      name: generatorName.value.trim(),
+      style: generatorStyle.value,
+    })
+    generatedMentor.value = profile
+    selectedMentorId.value = profile.id
+    messages.value = []
+    activeChatId.value = null
+    draft.value = ''
+    setWorkspaceView('chat')
+    focusComposer()
+  } catch (error) {
+    generatorError.value =
+      error instanceof Error ? error.message : '导师生成失败，请稍后重试'
+  } finally {
+    isGeneratingMentor.value = false
+  }
 }
 
 function goHome() {
   router.push({ name: 'home' })
 }
 
-function buildDemoResponse(question: string) {
-  if (question.includes('傅里叶') || question.includes('生活')) {
-    return '可以把傅里叶变换想成一台“频率分离器”：它把一段复杂的信号拆成许多不同频率的简谐波。\n\n就像一段和弦听起来很丰富，但音乐家可以分辨出其中包含的各个音高。傅里叶变换会告诉我们：原信号里有哪些频率，它们各自占多大比重。\n\n如果你想继续，我可以再用旋转向量或钢琴和弦的例子，带你建立更直观的几何理解。'
-  }
-
-  if (question.includes('深度学习') || question.includes('学习计划')) {
-    return '好的，我会按“先建立直觉，再动手实现，最后完成项目”的顺序来规划。\n\n第 1–2 周：掌握神经网络、反向传播与优化基础；第 3–4 周：学习 CNN 与 Transformer；第 5–6 周：完成两个小型实践项目；第 7–8 周：复现一篇论文并整理作品集。\n\n如果你告诉我每周可投入的时间和数学基础，我可以把计划细化到每天。'
-  }
-
-  return `这是个很好的切入点。关于“${question.trim()}”，我建议先拆成三个层次：核心概念、具体例子和实际应用。\n\n我可以先帮你厘清最关键的直觉，再结合一个贴近实际的例子说明，最后给出可以继续深入的方向。你希望我们从哪一层开始？`
-}
-
-function sendMessage() {
+async function sendMessage() {
   const content = draft.value.trim()
-  if (!content || isThinking.value) return
+  if (
+    !content ||
+    isThinking.value ||
+    isStreaming.value ||
+    mentorLoading.value ||
+    !selectedMentor.value.id
+  ) return
 
   messages.value.push({
     id: ++messageId,
@@ -422,19 +358,76 @@ function sendMessage() {
   resetComposerHeight()
   scrollToBottom()
   isThinking.value = true
+  isStreaming.value = true
+  chatError.value = ''
+  const sequence = ++requestSequence
+  const mentorId = selectedMentor.value.id
+  const customization =
+    generatedMentor.value?.id === mentorId
+      ? {
+          name: generatedMentor.value.name,
+          style: generatedMentor.value.styleLabel,
+        }
+      : undefined
+  const controller = new AbortController()
+  streamController = controller
+  let assistantMessageId: number | null = null
 
-  responseTimer = setTimeout(() => {
-    messages.value.push({
-      id: ++messageId,
-      role: 'assistant',
-      content: buildDemoResponse(content),
-    })
-    isThinking.value = false
-    scrollToBottom()
-  }, 850)
+  try {
+    const metrics = await chatWithMentorStream(
+      {
+        mentorId,
+        messages: messages.value.map(({ role, content: messageContent }) => ({
+          role,
+          content: messageContent,
+        })),
+        modelConfig: configuredApi.value ?? undefined,
+        customization,
+      },
+      (delta) => {
+        if (sequence !== requestSequence) return
+        if (assistantMessageId === null) {
+          assistantMessageId = ++messageId
+          messages.value.push({
+            id: assistantMessageId,
+            role: 'assistant',
+            content: delta,
+            metrics: null,
+          })
+          isThinking.value = false
+        } else {
+          const assistant = messages.value.find(
+            (message) => message.id === assistantMessageId,
+          )
+          if (assistant) assistant.content += delta
+        }
+        scrollToBottom('auto')
+      },
+      controller.signal,
+    )
+    if (sequence !== requestSequence) return
+    if (assistantMessageId === null) {
+      throw new Error('导师没有返回内容，请重试')
+    }
+    const assistant = messages.value.find(
+      (message) => message.id === assistantMessageId,
+    )
+    if (assistant) assistant.metrics = metrics
+    scrollToBottom('auto')
+  } catch (error) {
+    if (sequence !== requestSequence) return
+    if (error instanceof DOMException && error.name === 'AbortError') return
+    chatError.value = error instanceof Error ? error.message : '导师回复失败，请稍后重试'
+  } finally {
+    if (sequence === requestSequence) {
+      isThinking.value = false
+      isStreaming.value = false
+      streamController = null
+    }
+  }
 }
 
-function saveApiConfig(config: { provider: string; model: string }) {
+function saveApiConfig(config: ApiRuntimeConfig) {
   configuredApi.value = config
   apiConfigOpen.value = false
 }
@@ -443,8 +436,11 @@ function setComposerRef(element: Element | ComponentPublicInstance | null) {
   composerRef.value = element as HTMLTextAreaElement | null
 }
 
+onMounted(loadMentors)
+
 onBeforeUnmount(() => {
-  if (responseTimer) clearTimeout(responseTimer)
+  requestSequence += 1
+  streamController?.abort()
 })
 </script>
 
@@ -649,6 +645,27 @@ onBeforeUnmount(() => {
 
       </header>
 
+      <div
+        v-if="mentorLoadError"
+        class="flex shrink-0 items-center justify-between gap-4 border-b border-[#e5e5e5] bg-[#fafafa] px-5 py-2.5 text-[11px] text-[#525252]"
+        role="alert"
+      >
+        <span>{{ mentorLoadError }}</span>
+        <button
+          type="button"
+          class="shrink-0 rounded-full border border-[#d4d4d4] bg-white px-3 py-1 font-medium text-[#262626] hover:border-[#a3a3a3]"
+          @click="loadMentors"
+        >
+          重新载入
+        </button>
+      </div>
+      <div
+        v-else-if="mentorLoading"
+        class="shrink-0 border-b border-[#e5e5e5] bg-[#fafafa] px-5 py-2.5 text-[11px] text-[#737373]"
+      >
+        正在载入 491 个专业导师…
+      </div>
+
       <section
         v-if="workspaceView === 'mentors'"
         class="min-h-0 flex-1 overflow-y-auto"
@@ -729,6 +746,7 @@ onBeforeUnmount(() => {
 
           <div class="mt-5 w-full flex-1 px-8 pb-8 lg:px-12 2xl:px-16">
             <MentorSelection
+              :mentors="majorMentors"
               :search-query="mentorSearchQuery"
               :category="mentorCategory"
               :major-class="mentorClass"
@@ -751,7 +769,7 @@ onBeforeUnmount(() => {
                 创建一个属于你的导师
               </h1>
               <p class="mt-2 text-[12.5px] leading-6 text-[#737373]">
-                描述导师的名称、关注方向和交流风格，然后直接开始对话
+                选择专业与交流风格，创建一位适合你的专业导师
               </p>
             </div>
             <button
@@ -779,13 +797,20 @@ onBeforeUnmount(() => {
               </label>
 
               <label class="block">
-                <span class="mb-1.5 block text-[11px] font-medium text-black">关注方向</span>
-                <input
-                  v-model="generatorDirection"
+                <span class="mb-1.5 block text-[11px] font-medium text-black">专业方向</span>
+                <select
+                  v-model="generatorMajorCode"
                   class="h-11 w-full rounded-full border border-[#e5e5e5] bg-white px-4 text-[13px] text-black outline-none placeholder:text-[#a3a3a3] focus:border-[#a3a3a3] focus:ring-2 focus:ring-[#3b82f6]/50"
-                  type="text"
-                  placeholder="例如：学习方法与研究规划"
-                />
+                >
+                  <option disabled value="">请选择专业</option>
+                  <option
+                    v-for="mentor in majorMentors"
+                    :key="mentor.id"
+                    :value="mentor.id"
+                  >
+                    {{ mentor.major }} · {{ mentor.className }}
+                  </option>
+                </select>
               </label>
             </div>
 
@@ -804,15 +829,23 @@ onBeforeUnmount(() => {
               </select>
             </label>
 
+            <p
+              v-if="generatorError"
+              class="mt-4 rounded-xl border border-[#e5e5e5] bg-[#fafafa] px-3.5 py-2.5 text-[10.5px] leading-5 text-[#525252]"
+            >
+              {{ generatorError }}
+            </p>
+
             <div class="mt-5 flex items-center justify-between gap-4 border-t border-[#ecece7] pt-4">
               <p class="max-w-[430px] text-[10.5px] leading-5 text-[#929791]">
-                生成器会根据你的描述创建导师角色，并直接进入对话界面
+                自定义名称和交流风格，专业内容会保持一致
               </p>
               <button
                 type="submit"
-                class="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-black px-5 text-[11.5px] font-medium text-white hover:bg-[#262626]"
+                class="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-black px-5 text-[11.5px] font-medium text-white hover:bg-[#262626] disabled:cursor-not-allowed disabled:bg-[#e5e5e5] disabled:text-[#a3a3a3]"
+                :disabled="isGeneratingMentor || !generatorMajorCode"
               >
-                生成并开始对话
+                {{ isGeneratingMentor ? '正在生成' : '生成并开始对话' }}
                 <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M4 10h11m-4.5-4.5L15 10l-4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
@@ -907,6 +940,16 @@ onBeforeUnmount(() => {
                 <div class="whitespace-pre-wrap text-[14px] leading-[1.8] text-[#262626]">
                   {{ message.content }}
                 </div>
+                <p
+                  v-if="message.metrics"
+                  class="mt-2 text-[9.5px] tracking-[0.02em] text-[#a0a49f]"
+                >
+                  TTFT {{ message.metrics.ttftMs }} ms
+                  <span class="px-1 text-[#d4d4d4]">·</span>
+                  {{ message.metrics.charsPerSecond.toFixed(1) }} 字符/秒
+                  <span class="px-1 text-[#d4d4d4]">·</span>
+                  {{ message.metrics.outputChars }} 字符
+                </p>
                 <div class="mt-3 flex items-center gap-0.5">
                   <button
                     type="button"
@@ -968,6 +1011,7 @@ onBeforeUnmount(() => {
             rows="1"
             class="block max-h-40 min-h-[30px] w-full resize-none bg-transparent px-2.5 pt-1 text-[14px] leading-6 text-[#2d3430] outline-none placeholder:text-[#9a9e99]"
             :placeholder="`向 ${selectedMentor.name} 提问`"
+            :disabled="mentorLoading || !selectedMentor.id"
             @input="resizeComposer"
             @keydown.enter.exact.prevent="sendMessage"
           />
@@ -1006,7 +1050,7 @@ onBeforeUnmount(() => {
               <button
                 type="submit"
                 class="grid h-8 w-8 place-items-center rounded-full bg-black text-white hover:bg-[#262626] disabled:cursor-not-allowed disabled:bg-[#e5e5e5] disabled:text-[#a3a3a3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50 focus-visible:ring-offset-2"
-                :disabled="!draft.trim() || isThinking"
+                :disabled="!draft.trim() || isThinking || isStreaming || mentorLoading || !selectedMentor.id"
                 aria-label="发送消息"
               >
                 <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1016,6 +1060,13 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </form>
+        <p
+          v-if="chatError"
+          class="mx-auto mt-2 w-full max-w-[760px] rounded-lg border border-[#e5e5e5] bg-[#fafafa] px-3 py-2 text-[10.5px] leading-5 text-[#525252]"
+          role="alert"
+        >
+          {{ chatError }}
+        </p>
         <p class="mt-2 text-center text-[10.5px] text-[#a1a59f]">
           DeepProf 可能会犯错。请核查重要信息。
         </p>
@@ -1129,6 +1180,7 @@ onBeforeUnmount(() => {
 
     <ApiConfigModal
       :open="apiConfigOpen"
+      :initial-config="configuredApi"
       @close="apiConfigOpen = false"
       @save="saveApiConfig"
       @delete-all-conversations="deleteAllConversations"

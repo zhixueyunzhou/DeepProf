@@ -8,9 +8,10 @@ import {
   watch,
 } from 'vue'
 import MajorMentorCard from '@/components/MajorMentorCard.vue'
-import { majorMentors, type MentorProfile } from '@/data/mentors'
+import type { MentorProfile } from '@/data/mentors'
 
 const props = defineProps<{
+  mentors: MentorProfile[]
   searchQuery: string
   category: string
   majorClass: string
@@ -29,7 +30,7 @@ let observer: IntersectionObserver | undefined
 const filteredMentors = computed(() => {
   const query = props.searchQuery.trim().toLowerCase()
 
-  return majorMentors.filter((mentor) => {
+  return props.mentors.filter((mentor) => {
     const matchesCategory = props.category === '全部学科' || mentor.category === props.category
     const matchesClass =
       props.majorClass === '全部专业类' || mentor.className === props.majorClass
