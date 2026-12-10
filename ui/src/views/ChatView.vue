@@ -15,6 +15,14 @@ import MajorMentorAvatar from '@/components/MajorMentorAvatar.vue'
 import MarkdownContent from '@/components/MarkdownContent.vue'
 import MentorPortraitPanel from '@/components/MentorPortraitPanel.vue'
 import MentorSelection from '@/components/MentorSelection.vue'
+import {
+  deleteConversation,
+  getConversation,
+  listConversations,
+  saveConversation,
+  updateConversation,
+  type ConversationSummary,
+} from '@/data/conversations'
 import { loadModelConfig } from '@/data/modelConfig'
 import {
   chatWithMentorStream,
@@ -28,6 +36,7 @@ import { copyText } from '@/utils/clipboard'
 
 type MessageRole = 'user' | 'assistant'
 type WorkspaceView = 'chat' | 'mentors' | 'generator'
+type RecentChatGroup = '置顶' | '今天' | '过去 7 天' | '更早'
 
 function resolveWorkspaceView(value: unknown): WorkspaceView {
   return value === 'mentors' || value === 'generator' ? value : 'chat'
@@ -43,14 +52,28 @@ interface ChatMessage {
 interface RecentChat {
   id: number
   title: string
-  group: '今天' | '过去 7 天'
+  group: RecentChatGroup
   category: string
   major: string
-  prompt: string
-  answer: string
+  mentorId: string
+  pinned: boolean
 }
 
 const recentChats = ref<RecentChat[]>([])
+const conversationListLoading = ref(true)
+const conversationListError = ref('')
+const conversationActionError = ref('')
+const chatActionMenuId = ref<number | null>(null)
+const chatActionPendingId = ref<number | null>(null)
+const renameDialogOpen = ref(false)
+const renameChatId = ref<number | null>(null)
+const renameDraft = ref('')
+const renameError = ref('')
+const isRenamingChat = ref(false)
+const renameInputRef = ref<HTMLInputElement | null>(null)
+const deleteChatTarget = ref<RecentChat | null>(null)
+const deleteChatError = ref('')
+const isDeletingChat = ref(false)
 
 const sidebarCollapsed = ref(false)
 const searchQuery = ref('')
@@ -139,12 +162,20 @@ const filteredChats = computed(() => {
 const groupedChats = computed(() => {
   return [
     {
+      label: '置顶' as const,
+      chats: filteredChats.value.filter((chat) => chat.group === '置顶'),
+    },
+    {
       label: '今天' as const,
       chats: filteredChats.value.filter((chat) => chat.group === '今天'),
     },
     {
       label: '过去 7 天' as const,
       chats: filteredChats.value.filter((chat) => chat.group === '过去 7 天'),
+    },
+    {
+      label: '更早' as const,
+      chats: filteredChats.value.filter((chat) => chat.group === '更早'),
     },
   ].filter((group) => group.chats.length > 0)
 })
@@ -220,6 +251,206 @@ function cancelPendingResponse() {
   isStreaming.value = false
 }
 
+function conversationGroup(createdAt: string): RecentChatGroup {
+  const created = new Date(createdAt)
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const sevenDaysAgo = new Date(today)
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
+
+  if (created >= today) return '今天'
+  if (created >= sevenDaysAgo) return '过去 7 天'
+  return '更早'
+}
+
+function toRecentChat(conversation: ConversationSummary): RecentChat {
+  return {
+    id: conversation.id,
+    title: conversation.title,
+    group: conversation.pinned ? '置顶' : conversationGroup(conversation.updatedAt),
+    category: conversation.category,
+    major: conversation.major,
+    mentorId: conversation.mentorId,
+    pinned: conversation.pinned,
+  }
+}
+
+async function loadConversations(silent = false) {
+  if (!silent) conversationListLoading.value = true
+  conversationListError.value = ''
+  conversationActionError.value = ''
+  try {
+    const conversations = await listConversations()
+    recentChats.value = conversations.map(toRecentChat)
+  } catch (error) {
+    conversationListError.value =
+      error instanceof Error ? error.message : '无法载入历史对话'
+  } finally {
+    conversationListLoading.value = false
+  }
+}
+
+function replaceRecentChat(conversation: ConversationSummary) {
+  recentChats.value = recentChats.value.map((chat) =>
+    chat.id === conversation.id ? toRecentChat(conversation) : chat,
+  )
+}
+
+function toggleChatActions(chat: RecentChat) {
+  chatActionMenuId.value = chatActionMenuId.value === chat.id ? null : chat.id
+  conversationActionError.value = ''
+}
+
+function closeChatActions() {
+  chatActionMenuId.value = null
+}
+
+async function toggleConversationPin(chat: RecentChat) {
+  closeChatActions()
+  chatActionPendingId.value = chat.id
+  conversationActionError.value = ''
+  try {
+    const updated = await updateConversation(chat.id, { pinned: !chat.pinned })
+    replaceRecentChat(updated)
+    await loadConversations(true)
+  } catch (error) {
+    conversationActionError.value =
+      error instanceof Error ? error.message : '更新置顶状态失败'
+  } finally {
+    chatActionPendingId.value = null
+  }
+}
+
+function openRenameDialog(chat: RecentChat) {
+  closeChatActions()
+  renameChatId.value = chat.id
+  renameDraft.value = chat.title
+  renameError.value = ''
+  renameDialogOpen.value = true
+  nextTick(() => {
+    renameInputRef.value?.focus()
+    renameInputRef.value?.select()
+  })
+}
+
+function closeRenameDialog() {
+  if (isRenamingChat.value) return
+  renameDialogOpen.value = false
+  renameChatId.value = null
+  renameError.value = ''
+}
+
+async function renameConversation() {
+  const conversationId = renameChatId.value
+  const title = renameDraft.value.trim()
+  if (!conversationId) return
+  if (!title) {
+    renameError.value = '对话名称不能为空'
+    return
+  }
+
+  isRenamingChat.value = true
+  renameError.value = ''
+  try {
+    const updated = await updateConversation(conversationId, { title })
+    replaceRecentChat(updated)
+    renameDialogOpen.value = false
+    renameChatId.value = null
+    await loadConversations(true)
+  } catch (error) {
+    renameError.value =
+      error instanceof Error ? error.message : '重命名失败'
+  } finally {
+    isRenamingChat.value = false
+  }
+}
+
+function openDeleteChatDialog(chat: RecentChat) {
+  closeChatActions()
+  deleteChatTarget.value = chat
+  deleteChatError.value = ''
+}
+
+function closeDeleteChatDialog() {
+  if (isDeletingChat.value) return
+  deleteChatTarget.value = null
+  deleteChatError.value = ''
+}
+
+async function deleteRecentChat() {
+  const chat = deleteChatTarget.value
+  if (!chat) return
+
+  isDeletingChat.value = true
+  deleteChatError.value = ''
+  try {
+    await deleteConversation(chat.id)
+    recentChats.value = recentChats.value.filter((item) => item.id !== chat.id)
+    if (activeChatId.value === chat.id) {
+      messages.value = []
+      activeChatId.value = null
+      draft.value = ''
+      chatError.value = ''
+    }
+    deleteChatTarget.value = null
+  } catch (error) {
+    deleteChatError.value =
+      error instanceof Error ? error.message : '删除对话失败'
+  } finally {
+    isDeletingChat.value = false
+  }
+}
+
+function handleDocumentPointerDown(event: PointerEvent) {
+  const target = event.target
+  if (!(target instanceof Element) || chatActionMenuId.value === null) return
+  if (
+    target.closest('[data-chat-action-menu]') ||
+    target.closest('[data-chat-actions-trigger]')
+  ) {
+    return
+  }
+  closeChatActions()
+}
+
+function handleDocumentKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (renameDialogOpen.value) {
+    closeRenameDialog()
+  } else if (deleteChatTarget.value) {
+    closeDeleteChatDialog()
+  } else {
+    closeChatActions()
+  }
+}
+
+async function persistConversation(
+  sequence: number,
+  mentorId: string,
+  mentorName: string,
+) {
+  if (messages.value.length === 0) return
+
+  try {
+    const saved = await saveConversation({
+      conversationId: activeChatId.value ?? undefined,
+      mentorId,
+      mentorName,
+      messages: messages.value.map(({ role, content, metrics }) => ({
+        role,
+        content,
+        metrics: metrics ?? undefined,
+      })),
+    })
+    if (sequence === requestSequence) activeChatId.value = saved.id
+    await loadConversations(true)
+  } catch (error) {
+    if (sequence !== requestSequence) return
+    const message = error instanceof Error ? error.message : '对话保存失败'
+    chatError.value = `回复已生成，但未能保存到数据库：${message}`
+  }
+}
+
 async function copyMessage(message: ChatMessage) {
   const previousTimer = copyFeedbackTimers.get(message.id)
   if (previousTimer) window.clearTimeout(previousTimer)
@@ -275,6 +506,8 @@ function newChat() {
 function deleteAllConversations() {
   cancelPendingResponse()
   recentChats.value = []
+  conversationListError.value = ''
+  conversationListLoading.value = false
   messages.value = []
   activeChatId.value = null
   draft.value = ''
@@ -290,20 +523,35 @@ function useSuggestion(prompt: string) {
   sendMessage()
 }
 
-function openRecentChat(chat: RecentChat) {
+async function openRecentChat(chat: RecentChat) {
   cancelPendingResponse()
-  const mentor = majorMentors.value.find((item) => item.major === chat.major)
-  if (!mentor) return
+  const sequence = requestSequence
+  const mentor = majorMentors.value.find((item) => item.id === chat.mentorId)
+  if (!mentor) {
+    chatError.value = '无法找到该对话对应的导师'
+    return
+  }
 
-  generatedMentor.value = null
-  selectedMentorId.value = mentor.id
-  setWorkspaceView('chat')
-  activeChatId.value = chat.id
-  messages.value = [
-    { id: ++messageId, role: 'user', content: chat.prompt },
-    { id: ++messageId, role: 'assistant', content: chat.answer },
-  ]
-  scrollToBottom()
+  try {
+    const conversation = await getConversation(chat.id)
+    if (sequence !== requestSequence) return
+
+    generatedMentor.value = null
+    selectedMentorId.value = mentor.id
+    setWorkspaceView('chat')
+    activeChatId.value = conversation.id
+    messages.value = conversation.messages.map((message) => ({
+      id: ++messageId,
+      role: message.role,
+      content: message.content,
+      metrics: message.metrics ?? null,
+    }))
+    chatError.value = ''
+    scrollToBottom()
+  } catch (error) {
+    chatError.value =
+      error instanceof Error ? error.message : '无法载入这段对话'
+  }
 }
 
 function goToMentorSelection() {
@@ -379,7 +627,6 @@ async function sendMessage() {
     role: 'user',
     content,
   })
-  activeChatId.value = null
   draft.value = ''
   resetComposerHeight()
   scrollToBottom()
@@ -440,6 +687,7 @@ async function sendMessage() {
     )
     if (assistant) assistant.metrics = metrics
     scrollToBottom('auto')
+    await persistConversation(sequence, mentorId, selectedMentor.value.name)
   } catch (error) {
     if (sequence !== requestSequence) return
     if (error instanceof DOMException && error.name === 'AbortError') return
@@ -462,13 +710,20 @@ function setComposerRef(element: Element | ComponentPublicInstance | null) {
   composerRef.value = element as HTMLTextAreaElement | null
 }
 
-onMounted(loadMentors)
+onMounted(() => {
+  void loadMentors()
+  void loadConversations()
+  document.addEventListener('pointerdown', handleDocumentPointerDown)
+  document.addEventListener('keydown', handleDocumentKeydown)
+})
 
 onBeforeUnmount(() => {
   requestSequence += 1
   streamController?.abort()
   copyFeedbackTimers.forEach((timer) => window.clearTimeout(timer))
   copyFeedbackTimers.clear()
+  document.removeEventListener('pointerdown', handleDocumentPointerDown)
+  document.removeEventListener('keydown', handleDocumentKeydown)
 })
 </script>
 
@@ -573,41 +828,131 @@ onBeforeUnmount(() => {
 
       <div v-if="!sidebarCollapsed" class="mt-5 min-h-0 flex-1 overflow-y-auto pr-0.5">
         <p class="px-3 pb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[#a3a3a3]">最近学习</p>
-        <div v-if="recentChats.length === 0" class="px-3 py-5 text-[12px] leading-5 text-[#737373]">
+        <div v-if="conversationListLoading" class="px-3 py-5 text-[12px] leading-5 text-[#737373]">
+          正在载入对话记录…
+        </div>
+        <div v-else-if="conversationListError" class="px-3 py-4">
+          <p class="text-[11px] leading-5 text-[#737373]">{{ conversationListError }}</p>
+          <button
+            type="button"
+            class="mt-2 rounded-full border border-[#d4d4d4] bg-white px-3 py-1 text-[10.5px] font-medium text-[#404040] hover:border-[#a3a3a3]"
+            @click="loadConversations()"
+          >
+            重新载入
+          </button>
+        </div>
+        <div v-else-if="recentChats.length === 0" class="px-3 py-5 text-[12px] leading-5 text-[#737373]">
           暂无对话记录
         </div>
         <div v-else-if="!emptySearch" class="space-y-4">
           <section v-for="group in groupedChats" :key="group.label">
             <p class="px-3 pb-1 pt-1 text-[10px] font-medium text-[#a3a3a3]">{{ group.label }}</p>
-            <button
+            <div
               v-for="chat in group.chats"
               :key="chat.id"
-              type="button"
-              class="group flex h-9 w-full items-center gap-2.5 rounded-full px-3 text-left text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50"
-              :class="
-                activeChatId === chat.id
-                  ? 'bg-[#e5e5e5] font-medium text-black'
-                  : 'text-[#525252] hover:bg-[#f0f0f0] hover:text-black'
-              "
-              @click="openRecentChat(chat)"
+              class="group relative"
             >
-              <span class="min-w-0 flex-1 truncate">{{ chat.title }}</span>
-              <svg
-                class="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                viewBox="0 0 20 20"
-                fill="none"
-                aria-hidden="true"
+              <button
+                type="button"
+                class="flex h-9 w-full items-center rounded-full px-3 pr-9 text-left text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50"
+                :class="
+                  activeChatId === chat.id
+                    ? 'bg-[#e5e5e5] font-medium text-black'
+                    : 'text-[#525252] hover:bg-[#f0f0f0] hover:text-black'
+                "
+                @click="openRecentChat(chat)"
               >
-                <circle cx="4" cy="10" r="1.2" fill="currentColor" />
-                <circle cx="10" cy="10" r="1.2" fill="currentColor" />
-                <circle cx="16" cy="10" r="1.2" fill="currentColor" />
-              </svg>
-            </button>
+                <span class="min-w-0 flex-1 truncate">{{ chat.title }}</span>
+                <svg
+                  v-if="chat.pinned"
+                  class="ml-2 h-3 w-3 shrink-0 text-[#737373]"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  aria-label="已置顶"
+                >
+                  <path d="m7 3 6 6M6.2 9.8l4-4 4 4-1.4 1.4.8 3.2-2.8 2.8-2.1-4.2-4.2-2.1 2.8-2.8 3.2.8 1.4-1.4M5 15l-2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                data-chat-actions-trigger
+                class="absolute right-1 top-1 grid h-7 w-7 place-items-center rounded-full text-[#737373] opacity-0 transition-[opacity,background-color,color] hover:bg-[#dedede] hover:text-black focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50 group-hover:opacity-100"
+                :class="{ 'opacity-100': chatActionMenuId === chat.id }"
+                :aria-label="`${chat.title} 的对话操作`"
+                :aria-expanded="chatActionMenuId === chat.id"
+                @click.stop="toggleChatActions(chat)"
+              >
+                <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="4" cy="10" r="1.2" fill="currentColor" />
+                  <circle cx="10" cy="10" r="1.2" fill="currentColor" />
+                  <circle cx="16" cy="10" r="1.2" fill="currentColor" />
+                </svg>
+              </button>
+
+              <Transition
+                enter-active-class="transition duration-150 ease-out"
+                enter-from-class="-translate-y-1 opacity-0"
+                enter-to-class="translate-y-0 opacity-100"
+                leave-active-class="transition duration-100 ease-in"
+                leave-from-class="opacity-100"
+                leave-to-class="opacity-0"
+              >
+                <div
+                  v-if="chatActionMenuId === chat.id"
+                  data-chat-action-menu
+                  class="absolute right-1 top-9 z-30 w-36 rounded-xl border border-[#e5e5e5] bg-white p-1 shadow-[0_8px_28px_rgba(0,0,0,0.12)]"
+                  role="menu"
+                  @click.stop
+                >
+                  <button
+                    type="button"
+                    class="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[11.5px] text-[#404040] hover:bg-[#f5f5f5] hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50"
+                    role="menuitem"
+                    @click="openRenameDialog(chat)"
+                  >
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="m4 14.5-.5 2 2-.5 9-9-1.5-1.5-9 9ZM12 3.5 16.5 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    重命名
+                  </button>
+                  <button
+                    type="button"
+                    class="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[11.5px] text-[#404040] hover:bg-[#f5f5f5] hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50 disabled:opacity-50"
+                    role="menuitem"
+                    :disabled="chatActionPendingId === chat.id"
+                    @click="toggleConversationPin(chat)"
+                  >
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="m7 3 6 6M6.2 9.8l4-4 4 4-1.4 1.4.8 3.2-2.8 2.8-2.1-4.2-4.2-2.1 2.8-2.8 3.2.8 1.4-1.4M5 15l-2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    {{ chat.pinned ? '取消置顶' : '置顶' }}
+                  </button>
+                  <div class="my-1 h-px bg-[#ececec]" />
+                  <button
+                    type="button"
+                    class="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[11.5px] text-[#b42318] hover:bg-[#fff1f0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50"
+                    role="menuitem"
+                    @click="openDeleteChatDialog(chat)"
+                  >
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="M3.5 5.5h13M8 5.5V3.8h4v1.7M5.2 5.5l.7 10.1h8.2l.7-10.1M8.2 8v5M11.8 8v5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    删除
+                  </button>
+                </div>
+              </Transition>
+            </div>
           </section>
         </div>
         <div v-else class="px-3 py-5 text-[12px] leading-5 text-[#737373]">
           没有找到匹配的对话
         </div>
+        <p
+          v-if="conversationActionError"
+          class="mt-2 rounded-lg bg-[#fafafa] px-3 py-2 text-[10.5px] leading-5 text-[#737373]"
+        >
+          {{ conversationActionError }}
+        </p>
       </div>
 
       <div class="mt-auto border-t border-[#e5e5e5] pt-3">
@@ -1214,6 +1559,121 @@ onBeforeUnmount(() => {
               <span>搜索你之前的学习对话</span>
               <span class="rounded-full border border-[#d4d4d4] bg-white px-2 py-0.5 text-[8.5px]">ESC 关闭</span>
             </footer>
+          </section>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <Teleport to="body">
+      <Transition
+        enter-active-class="transition duration-150 ease-out"
+        enter-from-class="opacity-0"
+        enter-to-class="opacity-100"
+        leave-active-class="transition duration-100 ease-in"
+        leave-from-class="opacity-100"
+        leave-to-class="opacity-0"
+      >
+        <div
+          v-if="renameDialogOpen"
+          class="fixed inset-0 z-[90] grid place-items-center bg-black/20 px-5 backdrop-blur-[2px]"
+          role="presentation"
+          @mousedown.self="closeRenameDialog"
+        >
+          <form
+            class="w-full max-w-[420px] rounded-2xl border border-[#e5e5e5] bg-white p-5 shadow-[0_18px_60px_rgba(0,0,0,0.18)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rename-conversation-title"
+            @submit.prevent="renameConversation"
+          >
+            <h2 id="rename-conversation-title" class="text-[16px] font-medium text-black">
+              重命名对话
+            </h2>
+            <p class="mt-1 text-[11px] leading-5 text-[#737373]">
+              新名称会同步保存到数据库。
+            </p>
+            <label class="mt-4 block">
+              <span class="mb-1.5 block text-[11px] font-medium text-[#404040]">对话名称</span>
+              <input
+                ref="renameInputRef"
+                v-model="renameDraft"
+                class="h-10 w-full rounded-full border border-[#d4d4d4] px-4 text-[12.5px] text-black outline-none focus:border-[#a3a3a3] focus:ring-2 focus:ring-[#3b82f6]/50"
+                type="text"
+                maxlength="80"
+                autocomplete="off"
+              />
+            </label>
+            <p v-if="renameError" class="mt-2 text-[10.5px] leading-5 text-[#b42318]">
+              {{ renameError }}
+            </p>
+            <div class="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                class="h-9 rounded-full px-4 text-[11px] font-medium text-[#737373] hover:bg-[#f5f5f5] hover:text-black"
+                :disabled="isRenamingChat"
+                @click="closeRenameDialog"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                class="h-9 rounded-full bg-black px-4 text-[11px] font-medium text-white hover:bg-[#262626] disabled:cursor-not-allowed disabled:bg-[#d4d4d4]"
+                :disabled="isRenamingChat || !renameDraft.trim()"
+              >
+                {{ isRenamingChat ? '正在保存…' : '保存' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </Transition>
+
+      <Transition
+        enter-active-class="transition duration-150 ease-out"
+        enter-from-class="opacity-0"
+        enter-to-class="opacity-100"
+        leave-active-class="transition duration-100 ease-in"
+        leave-from-class="opacity-100"
+        leave-to-class="opacity-0"
+      >
+        <div
+          v-if="deleteChatTarget"
+          class="fixed inset-0 z-[90] grid place-items-center bg-black/20 px-5 backdrop-blur-[2px]"
+          role="presentation"
+          @mousedown.self="closeDeleteChatDialog"
+        >
+          <section
+            class="w-full max-w-[420px] rounded-2xl border border-[#e5e5e5] bg-white p-5 shadow-[0_18px_60px_rgba(0,0,0,0.18)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-conversation-title"
+          >
+            <h2 id="delete-conversation-title" class="text-[16px] font-medium text-black">
+              删除这段对话？
+            </h2>
+            <p class="mt-2 text-[11.5px] leading-6 text-[#737373]">
+              “{{ deleteChatTarget.title }}”及其全部消息将从数据库中永久删除，此操作无法撤销。
+            </p>
+            <p v-if="deleteChatError" class="mt-2 text-[10.5px] leading-5 text-[#b42318]">
+              {{ deleteChatError }}
+            </p>
+            <div class="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                class="h-9 rounded-full px-4 text-[11px] font-medium text-[#737373] hover:bg-[#f5f5f5] hover:text-black"
+                :disabled="isDeletingChat"
+                @click="closeDeleteChatDialog"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="h-9 rounded-full bg-[#b42318] px-4 text-[11px] font-medium text-white hover:bg-[#8e1b13] disabled:cursor-not-allowed disabled:bg-[#d4d4d4]"
+                :disabled="isDeletingChat"
+                @click="deleteRecentChat"
+              >
+                {{ isDeletingChat ? '正在删除…' : '确认删除' }}
+              </button>
+            </div>
           </section>
         </div>
       </Transition>

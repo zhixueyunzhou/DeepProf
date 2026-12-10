@@ -6,6 +6,16 @@ from app.schemas.chat import (
     ModelTestResponse,
 )
 from app.schemas.common import CamelModel, HealthResponse
+from app.schemas.conversation import (
+    ConversationDeleteResponse,
+    ConversationDetail,
+    ConversationListResponse,
+    ConversationMessage,
+    ConversationMetrics,
+    ConversationSummary,
+    SaveConversationRequest,
+    UpdateConversationRequest,
+)
 from app.schemas.mentor import (
     MentorCustomization,
     MentorGenerateRequest,
@@ -20,6 +30,12 @@ __all__ = [
     "ChatRequest",
     "ChatResponse",
     "ChatTurn",
+    "ConversationDeleteResponse",
+    "ConversationDetail",
+    "ConversationListResponse",
+    "ConversationMessage",
+    "ConversationMetrics",
+    "ConversationSummary",
     "HealthResponse",
     "MentorCustomization",
     "MentorGenerateRequest",
@@ -29,4 +45,6 @@ __all__ = [
     "MentorSuggestion",
     "ModelRuntimeConfig",
     "ModelTestResponse",
+    "SaveConversationRequest",
+    "UpdateConversationRequest",
 ]

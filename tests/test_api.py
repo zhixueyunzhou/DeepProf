@@ -294,6 +294,118 @@ class ApiTests(IsolatedAsyncioTestCase):
         self.assertGreater(done["charsPerSecond"], 0)
         self.assertGreater(done["outputChars"], 0)
 
+    async def test_conversations_are_saved_listed_and_deleted(self) -> None:
+        await self.client.delete("/api/conversations")
+        profile = get_mentor_service().records[0].profile
+        first_messages = [
+            {"role": "user", "content": "帮我规划这学期的学习。"},
+            {
+                "role": "assistant",
+                "content": "先梳理知识主干，再安排每周练习。",
+                "metrics": {
+                    "ttftMs": 320,
+                    "charsPerSecond": 128.4,
+                    "outputChars": 18,
+                },
+            },
+        ]
+
+        created = await self.client.post(
+            "/api/conversations",
+            json={
+                "mentorId": profile.id,
+                "mentorName": profile.name,
+                "messages": first_messages,
+            },
+        )
+        self.assertEqual(created.status_code, 200)
+        created_payload = created.json()
+        conversation_id = created_payload["id"]
+        self.assertEqual(created_payload["title"], "帮我规划这学期的学习。")
+        self.assertEqual(created_payload["messageCount"], 2)
+        self.assertEqual(
+            created_payload["messages"][1]["metrics"]["ttftMs"],
+            320,
+        )
+
+        listed = await self.client.get("/api/conversations")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.json()["items"]), 1)
+        self.assertEqual(listed.json()["items"][0]["id"], conversation_id)
+
+        updated = await self.client.post(
+            "/api/conversations",
+            json={
+                "conversationId": conversation_id,
+                "mentorId": profile.id,
+                "mentorName": profile.name,
+                "messages": [
+                    *first_messages,
+                    {"role": "user", "content": "那第一步先做什么？"},
+                    {
+                        "role": "assistant",
+                        "content": "先用一周整理课程目标与知识缺口。",
+                    },
+                ],
+            },
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["id"], conversation_id)
+        self.assertEqual(updated.json()["messageCount"], 4)
+
+        detail = await self.client.get(
+            f"/api/conversations/{conversation_id}"
+        )
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(len(detail.json()["messages"]), 4)
+
+        renamed = await self.client.patch(
+            f"/api/conversations/{conversation_id}",
+            json={"title": "本学期学习计划", "pinned": True},
+        )
+        self.assertEqual(renamed.status_code, 200)
+        self.assertEqual(renamed.json()["title"], "本学期学习计划")
+        self.assertTrue(renamed.json()["pinned"])
+
+        connection = sqlite3.connect(self.database_path)
+        try:
+            conversation_count = connection.execute(
+                "SELECT COUNT(*) FROM conversations"
+            ).fetchone()[0]
+            message_count = connection.execute(
+                "SELECT COUNT(*) FROM conversation_messages"
+            ).fetchone()[0]
+        finally:
+            connection.close()
+        self.assertEqual(conversation_count, 1)
+        self.assertEqual(message_count, 4)
+
+        deleted_one = await self.client.delete(
+            f"/api/conversations/{conversation_id}"
+        )
+        self.assertEqual(deleted_one.status_code, 200)
+        self.assertEqual(deleted_one.json()["deleted"], 1)
+        self.assertEqual(
+            (await self.client.get("/api/conversations")).json()["items"],
+            [],
+        )
+
+        replacement = await self.client.post(
+            "/api/conversations",
+            json={
+                "mentorId": profile.id,
+                "mentorName": profile.name,
+                "messages": [
+                    {"role": "user", "content": "再新建一段对话。"},
+                    {"role": "assistant", "content": "可以，我们从目标开始。"},
+                ],
+            },
+        )
+        self.assertEqual(replacement.status_code, 200)
+        deleted_all = await self.client.delete("/api/conversations")
+        self.assertEqual(deleted_all.status_code, 200)
+        self.assertEqual(deleted_all.json()["deleted"], 1)
+
 
 if __name__ == "__main__":
     import unittest

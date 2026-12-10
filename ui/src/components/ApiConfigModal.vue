@@ -5,6 +5,7 @@ import {
   loadModelConfig,
   saveModelConfig,
 } from '@/data/modelConfig'
+import { deleteAllConversationData } from '@/data/conversations'
 import {
   testModelConfig,
   type ApiRuntimeConfig,
@@ -73,6 +74,8 @@ const showDeleteConfirm = ref(false)
 const isTesting = ref(false)
 const testResult = ref<ModelTestResult | null>(null)
 const testError = ref('')
+const isDeletingConversations = ref(false)
+const deleteConversationsError = ref('')
 
 const selectedProvider = computed(
   () => providers.find((provider) => provider.id === form.provider) ?? providers[0],
@@ -168,10 +171,22 @@ function saveConfig() {
   emit('save', config)
 }
 
-function deleteAllConversations() {
-  showDeleteConfirm.value = false
-  emit('delete-all-conversations')
-  closeModal()
+async function deleteAllConversations() {
+  if (isDeletingConversations.value) return
+
+  isDeletingConversations.value = true
+  deleteConversationsError.value = ''
+  try {
+    await deleteAllConversationData()
+    showDeleteConfirm.value = false
+    emit('delete-all-conversations')
+    closeModal()
+  } catch (error) {
+    deleteConversationsError.value =
+      error instanceof Error ? error.message : '删除对话数据失败'
+  } finally {
+    isDeletingConversations.value = false
+  }
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -188,6 +203,8 @@ watch(
     submitted.value = false
     activeSection.value = 'general'
     showDeleteConfirm.value = false
+    isDeletingConversations.value = false
+    deleteConversationsError.value = ''
     testResult.value = null
     testError.value = ''
     const savedConfig = loadModelConfig() ?? props.initialConfig
@@ -261,7 +278,7 @@ onBeforeUnmount(() => {
                     系统设置
                   </h2>
                   <p id="system-settings-description" class="mt-0.5 text-[11.5px] text-[#737373]">
-                    管理模型服务、本地数据与使用条款
+                    管理模型服务、数据库数据与使用条款
                   </p>
                 </div>
               </div>
@@ -545,7 +562,7 @@ onBeforeUnmount(() => {
                   aria-labelledby="settings-tab-data"
                 >
                   <p class="text-[10px] font-medium uppercase tracking-[0.14em] text-[#737373]">数据管理</p>
-                  <h3 class="mt-2 text-[20px] font-medium tracking-[-0.025em] text-black">本地数据与隐私</h3>
+                  <h3 class="mt-2 text-[20px] font-medium tracking-[-0.025em] text-black">数据库数据与隐私</h3>
                   <div class="mt-5 space-y-3">
                     <div class="flex items-start justify-between gap-5 rounded-xl border border-[#e5e5e5] px-4 py-4">
                       <div class="flex min-w-0 gap-3">
@@ -589,13 +606,14 @@ onBeforeUnmount(() => {
                           <div>
                             <p class="text-[12px] font-medium text-black">删除所有对话</p>
                             <p class="mt-1 text-[10.5px] leading-5 text-[#737373]">
-                              删除当前会话中的全部对话记录，此操作无法撤销。
+                              删除数据库中保存的全部对话记录，此操作无法撤销。
                             </p>
                           </div>
                         </div>
                         <button
                           type="button"
                           class="flex h-8 shrink-0 items-center rounded-full border border-[#d4d4d4] bg-white px-3.5 text-[10.5px] font-medium text-[#404040] hover:border-[#a3a3a3] hover:bg-[#fafafa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50"
+                          :disabled="isDeletingConversations"
                           @click="showDeleteConfirm = !showDeleteConfirm"
                         >
                           删除
@@ -613,6 +631,7 @@ onBeforeUnmount(() => {
                           <button
                             type="button"
                             class="h-8 rounded-full px-3 text-[10.5px] font-medium text-[#737373] hover:bg-[#f0f0f0] hover:text-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50"
+                            :disabled="isDeletingConversations"
                             @click="showDeleteConfirm = false"
                           >
                             取消
@@ -620,12 +639,20 @@ onBeforeUnmount(() => {
                           <button
                             type="button"
                             class="h-8 rounded-full bg-black px-3.5 text-[10.5px] font-medium text-white hover:bg-[#262626] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50 focus-visible:ring-offset-2"
+                            :disabled="isDeletingConversations"
                             @click="deleteAllConversations"
                           >
-                            确认删除
+                            {{ isDeletingConversations ? '正在删除…' : '确认删除' }}
                           </button>
                         </div>
                       </div>
+                      <p
+                        v-if="deleteConversationsError"
+                        class="mt-3 rounded-lg border border-[#e5e5e5] bg-[#fafafa] px-3 py-2 text-[10.5px] leading-5 text-[#525252]"
+                        role="alert"
+                      >
+                        {{ deleteConversationsError }}
+                      </p>
                     </div>
                   </div>
                 </section>
