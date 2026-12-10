@@ -1,4 +1,7 @@
+import 'katex/dist/katex.min.css'
+import 'highlight.js/styles/github-dark.css'
 import './assets/style.css'
+import './assets/markdown.css'
 
 import { createApp } from 'vue'
 import App from './App.vue'

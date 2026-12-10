@@ -6,4 +6,5 @@
 # ui
 ui/src/assets/prof_images
 
-
+# data
+data/deepprof.sqlite3

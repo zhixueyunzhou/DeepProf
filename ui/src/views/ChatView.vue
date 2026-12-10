@@ -12,6 +12,7 @@ import { useRoute, useRouter } from 'vue-router'
 import ApiConfigModal from '@/components/ApiConfigModal.vue'
 import DeepProfMark from '@/components/DeepProfMark.vue'
 import MajorMentorAvatar from '@/components/MajorMentorAvatar.vue'
+import MarkdownContent from '@/components/MarkdownContent.vue'
 import MentorPortraitPanel from '@/components/MentorPortraitPanel.vue'
 import MentorSelection from '@/components/MentorSelection.vue'
 import { loadModelConfig } from '@/data/modelConfig'
@@ -23,6 +24,7 @@ import {
   type ChatStreamMetrics,
   type MentorProfile,
 } from '@/data/mentors'
+import { copyText } from '@/utils/clipboard'
 
 type MessageRole = 'user' | 'assistant'
 type WorkspaceView = 'chat' | 'mentors' | 'generator'
@@ -122,9 +124,11 @@ const configuredApi = ref<ApiRuntimeConfig | null>(loadModelConfig())
 const chatError = ref('')
 const composerRef = ref<HTMLTextAreaElement | null>(null)
 const scrollAreaRef = ref<HTMLDivElement | null>(null)
+const copyStatus = ref<Record<number, 'copied' | 'error'>>({})
 let messageId = 0
 let requestSequence = 0
 let streamController: AbortController | null = null
+const copyFeedbackTimers = new Map<number, number>()
 
 const filteredChats = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
@@ -214,6 +218,28 @@ function cancelPendingResponse() {
   streamController = null
   isThinking.value = false
   isStreaming.value = false
+}
+
+async function copyMessage(message: ChatMessage) {
+  const previousTimer = copyFeedbackTimers.get(message.id)
+  if (previousTimer) window.clearTimeout(previousTimer)
+
+  try {
+    await copyText(message.content)
+    copyStatus.value = { ...copyStatus.value, [message.id]: 'copied' }
+  } catch {
+    copyStatus.value = { ...copyStatus.value, [message.id]: 'error' }
+  }
+
+  copyFeedbackTimers.set(
+    message.id,
+    window.setTimeout(() => {
+      const nextStatus = { ...copyStatus.value }
+      delete nextStatus[message.id]
+      copyStatus.value = nextStatus
+      copyFeedbackTimers.delete(message.id)
+    }, 1600),
+  )
 }
 
 async function loadMentors() {
@@ -441,6 +467,8 @@ onMounted(loadMentors)
 onBeforeUnmount(() => {
   requestSequence += 1
   streamController?.abort()
+  copyFeedbackTimers.forEach((timer) => window.clearTimeout(timer))
+  copyFeedbackTimers.clear()
 })
 </script>
 
@@ -924,11 +952,11 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-else class="mx-auto w-full max-w-[760px] px-6 py-9">
+        <div v-else class="mx-auto w-full max-w-[1080px] px-8 py-9">
           <template v-for="message in messages" :key="message.id">
             <div v-if="message.role === 'user'" class="mb-8 flex justify-end">
-              <div class="max-w-[76%] rounded-xl bg-[#f5f5f5] px-4.5 py-3 text-[14px] leading-6 text-black">
-                {{ message.content }}
+              <div class="max-w-[76%] rounded-xl bg-[#f5f5f5] px-4.5 py-3">
+                <MarkdownContent :content="message.content" />
               </div>
             </div>
             <div v-else class="mb-9 flex items-start gap-3.5">
@@ -937,48 +965,61 @@ onBeforeUnmount(() => {
                 <p class="mb-2 text-[12px] font-medium text-black">
                   {{ selectedMentor.name }}
                 </p>
-                <div class="whitespace-pre-wrap text-[14px] leading-[1.8] text-[#262626]">
-                  {{ message.content }}
-                </div>
-                <p
-                  v-if="message.metrics"
-                  class="mt-2 text-[9.5px] tracking-[0.02em] text-[#a0a49f]"
-                >
-                  TTFT {{ message.metrics.ttftMs }} ms
-                  <span class="px-1 text-[#d4d4d4]">·</span>
-                  {{ message.metrics.charsPerSecond.toFixed(1) }} 字符/秒
-                  <span class="px-1 text-[#d4d4d4]">·</span>
-                  {{ message.metrics.outputChars }} 字符
-                </p>
+                <MarkdownContent :content="message.content" />
                 <div class="mt-3 flex items-center gap-0.5">
                   <button
                     type="button"
                     class="grid h-7 w-7 place-items-center rounded-md text-[#a0a49f] transition-colors hover:bg-[#f2f2ef] hover:text-[#626863]"
-                    aria-label="复制回复"
+                    :class="{
+                      'text-[#238636]': copyStatus[message.id] === 'copied',
+                      'text-[#da3633]': copyStatus[message.id] === 'error',
+                    }"
+                    :aria-label="
+                      copyStatus[message.id] === 'copied'
+                        ? '已复制'
+                        : copyStatus[message.id] === 'error'
+                          ? '复制失败'
+                          : '复制回复'
+                    "
+                    :title="
+                      copyStatus[message.id] === 'copied'
+                        ? '已复制'
+                        : copyStatus[message.id] === 'error'
+                          ? '复制失败'
+                          : '复制回复'
+                    "
+                    @click="copyMessage(message)"
                   >
-                    <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <svg
+                      v-if="copyStatus[message.id] === 'copied'"
+                      class="h-3.5 w-3.5"
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path d="m4.5 10.5 3.4 3.4 7.6-8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <svg
+                      v-else
+                      class="h-3.5 w-3.5"
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      aria-hidden="true"
+                    >
                       <rect x="7" y="6" width="9" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4" />
                       <path d="M13 6V4.5A1.5 1.5 0 0 0 11.5 3h-7A1.5 1.5 0 0 0 3 4.5v8A1.5 1.5 0 0 0 4.5 14H7" stroke="currentColor" stroke-width="1.4" />
                     </svg>
                   </button>
-                  <button
-                    type="button"
-                    class="grid h-7 w-7 place-items-center rounded-md text-[#a0a49f] transition-colors hover:bg-[#f2f2ef] hover:text-[#626863]"
-                    aria-label="有帮助"
+                  <p
+                    v-if="message.metrics"
+                    class="ml-auto text-[9.5px] tracking-[0.02em] text-[#a0a49f]"
                   >
-                    <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <path d="M6.5 9 9 3.5c.2-.4.6-.5 1-.5.9 0 1.5.8 1.3 1.7L10.8 8H16a1.3 1.3 0 0 1 1.3 1.6l-1 5A1.4 1.4 0 0 1 15 16H6.5V9ZM6.5 9H3v7h3.5V9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    class="grid h-7 w-7 place-items-center rounded-md text-[#a0a49f] transition-colors hover:bg-[#f2f2ef] hover:text-[#626863]"
-                    aria-label="没有帮助"
-                  >
-                    <svg class="h-3.5 w-3.5 rotate-180" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <path d="M6.5 9 9 3.5c.2-.4.6-.5 1-.5.9 0 1.5.8 1.3 1.7L10.8 8H16a1.3 1.3 0 0 1 1.3 1.6l-1 5A1.4 1.4 0 0 1 15 16H6.5V9ZM6.5 9H3v7h3.5V9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                    </svg>
-                  </button>
+                    TTFT {{ message.metrics.ttftMs }} ms
+                    <span class="px-1 text-[#d4d4d4]">·</span>
+                    {{ message.metrics.charsPerSecond.toFixed(1) }} 字符/秒
+                    <span class="px-1 text-[#d4d4d4]">·</span>
+                    {{ message.metrics.outputChars }} 字符
+                  </p>
                 </div>
               </div>
             </div>
@@ -1000,7 +1041,7 @@ onBeforeUnmount(() => {
         class="shrink-0 bg-white px-6 pb-3 pt-2"
       >
         <form
-          class="mx-auto w-full max-w-[760px] rounded-xl border border-[#e5e5e5] bg-white px-3 pb-2.5 pt-2.5 focus-within:border-[#a3a3a3]"
+          class="mx-auto w-full max-w-[1080px] rounded-xl border border-[#e5e5e5] bg-white px-3 pb-2.5 pt-2.5 focus-within:border-[#a3a3a3]"
           @submit.prevent="sendMessage"
         >
           <label for="chat-input" class="sr-only">向导师提问</label>
@@ -1062,7 +1103,7 @@ onBeforeUnmount(() => {
         </form>
         <p
           v-if="chatError"
-          class="mx-auto mt-2 w-full max-w-[760px] rounded-lg border border-[#e5e5e5] bg-[#fafafa] px-3 py-2 text-[10.5px] leading-5 text-[#525252]"
+          class="mx-auto mt-2 w-full max-w-[1080px] rounded-lg border border-[#e5e5e5] bg-[#fafafa] px-3 py-2 text-[10.5px] leading-5 text-[#525252]"
           role="alert"
         >
           {{ chatError }}
