@@ -124,7 +124,7 @@ const mentorPromptMap: Record<string, string[]> = {
   ],
 }
 
-const recentChats: RecentChat[] = [
+const recentChats = ref<RecentChat[]>([
   {
     id: 1,
     title: '傅里叶变换的直观理解',
@@ -165,7 +165,7 @@ const recentChats: RecentChat[] = [
     answer:
       '建议使用三遍阅读法：第一遍只读标题、摘要、图表和结论，判断论文是否值得继续；第二遍理解方法框架和实验设计；第三遍复现关键推导或结果，并记录可迁移的研究思路。',
   },
-]
+])
 
 const sidebarCollapsed = ref(false)
 const searchQuery = ref('')
@@ -214,8 +214,8 @@ let responseTimer: ReturnType<typeof setTimeout> | undefined
 
 const filteredChats = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
-  if (!query) return recentChats
-  return recentChats.filter((chat) => chat.title.toLowerCase().includes(query))
+  if (!query) return recentChats.value
+  return recentChats.value.filter((chat) => chat.title.toLowerCase().includes(query))
 })
 
 const groupedChats = computed(() => {
@@ -298,6 +298,18 @@ function newChat() {
   messages.value = []
   activeChatId.value = null
   draft.value = ''
+  setWorkspaceView('chat')
+  resetComposerHeight()
+}
+
+function deleteAllConversations() {
+  if (responseTimer) clearTimeout(responseTimer)
+  isThinking.value = false
+  recentChats.value = []
+  messages.value = []
+  activeChatId.value = null
+  draft.value = ''
+  searchQuery.value = ''
   setWorkspaceView('chat')
   resetComposerHeight()
 }
@@ -536,7 +548,10 @@ onBeforeUnmount(() => {
 
       <div v-if="!sidebarCollapsed" class="mt-5 min-h-0 flex-1 overflow-y-auto pr-0.5">
         <p class="px-3 pb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[#a3a3a3]">最近学习</p>
-        <div v-if="!emptySearch" class="space-y-4">
+        <div v-if="recentChats.length === 0" class="px-3 py-5 text-[12px] leading-5 text-[#737373]">
+          暂无对话记录
+        </div>
+        <div v-else-if="!emptySearch" class="space-y-4">
           <section v-for="group in groupedChats" :key="group.label">
             <p class="px-3 pb-1 pt-1 text-[10px] font-medium text-[#a3a3a3]">{{ group.label }}</p>
             <button
@@ -575,11 +590,14 @@ onBeforeUnmount(() => {
           type="button"
           class="flex w-full items-center rounded-full transition-colors hover:bg-[#f0f0f0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82f6]/50"
           :class="sidebarCollapsed ? 'justify-center p-1.5' : 'gap-3 p-2'"
-          aria-label="打开 API 配置"
+          aria-label="打开系统设置"
           @click="apiConfigOpen = true"
         >
           <span class="relative grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#e5e5e5] text-[11px] font-medium text-black ring-1 ring-[#d4d4d4]">
-            API
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M9.7 4.5h4.6l.7 2.2c.6.2 1.1.5 1.6.9l2.2-.8 2.3 4-1.7 1.6a8 8 0 0 1 0 1.8l1.7 1.6-2.3 4-2.2-.8c-.5.4-1 .7-1.6.9l-.7 2.2H9.7l-.7-2.2c-.6-.2-1.1-.5-1.6-.9l-2.2.8-2.3-4 1.7-1.6a8 8 0 0 1 0-1.8L2.9 10.8l2.3-4 2.2.8c.5-.4 1-.7 1.6-.9l.7-2.2Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
+              <circle cx="12" cy="12" r="2.8" stroke="currentColor" stroke-width="1.45" />
+            </svg>
             <span
               class="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#f6f6f3]"
               :class="configuredApi ? 'bg-black' : 'bg-[#a3a3a3]'"
@@ -587,10 +605,10 @@ onBeforeUnmount(() => {
           </span>
           <span v-if="!sidebarCollapsed" class="min-w-0 flex-1 text-left">
             <span class="block truncate text-[12.5px] font-medium text-black">
-              {{ configuredApi ? 'API 已配置' : '配置模型 API' }}
+              系统设置
             </span>
             <span class="block truncate text-[10.5px] text-[#8c908c]">
-              {{ configuredApi ? `${configuredApi.provider} · ${configuredApi.model}` : '使用你自己的模型服务' }}
+              {{ configuredApi ? `${configuredApi.provider} · ${configuredApi.model}` : '配置模型服务与运行参数' }}
             </span>
           </span>
           <svg
@@ -1105,6 +1123,7 @@ onBeforeUnmount(() => {
       :open="apiConfigOpen"
       @close="apiConfigOpen = false"
       @save="saveApiConfig"
+      @delete-all-conversations="deleteAllConversations"
     />
   </div>
 </template>
