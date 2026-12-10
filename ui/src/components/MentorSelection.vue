@@ -92,11 +92,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="w-full pt-5">
+  <main class="mx-auto w-full max-w-[1500px] pt-5">
     <div class="mx-auto w-full">
       <div
         v-if="filteredMentors.length > 0"
-        class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
+        class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
       >
         <MajorMentorCard
           v-for="mentor in visibleMentors"

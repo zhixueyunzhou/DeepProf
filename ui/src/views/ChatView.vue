@@ -11,6 +11,7 @@ import { useRoute, useRouter } from 'vue-router'
 import ApiConfigModal from '@/components/ApiConfigModal.vue'
 import DeepProfMark from '@/components/DeepProfMark.vue'
 import MajorMentorAvatar from '@/components/MajorMentorAvatar.vue'
+import MentorPortraitPanel from '@/components/MentorPortraitPanel.vue'
 import MentorSelection from '@/components/MentorSelection.vue'
 import { majorMentors, type MentorProfile } from '@/data/mentors'
 
@@ -448,7 +449,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex h-screen min-h-[640px] min-w-[900px] overflow-hidden bg-white text-[#0a0a0a]">
+  <div class="flex h-screen min-h-[640px] min-w-[1024px] overflow-hidden bg-white text-[#0a0a0a]">
     <aside
       class="relative z-20 flex h-full shrink-0 flex-col border-r border-[#e5e5e5] bg-[#fafafa] px-3 py-3 transition-[width] duration-300 ease-out"
       :class="sidebarCollapsed ? 'w-[72px]' : 'w-[272px]'"
@@ -653,8 +654,9 @@ onBeforeUnmount(() => {
         class="min-h-0 flex-1 overflow-y-auto"
       >
         <div class="flex min-h-full w-full flex-col">
-          <div class="px-6 pt-6">
-            <div class="flex items-end justify-between gap-5">
+          <div class="px-8 pt-6 lg:px-12 2xl:px-16">
+            <div class="mx-auto w-full max-w-[1500px]">
+              <div class="flex items-end justify-between gap-5">
               <div>
                 <p class="text-[10px] font-medium uppercase tracking-[0.14em] text-[#737373]">选择导师</p>
                 <h1 class="mt-2 text-[25px] font-medium tracking-[-0.035em] text-black">
@@ -722,9 +724,10 @@ onBeforeUnmount(() => {
                 {{ className }}
               </button>
             </div>
+            </div>
           </div>
 
-          <div class="mt-5 w-full flex-1 px-6 pb-6">
+          <div class="mt-5 w-full flex-1 px-8 pb-8 lg:px-12 2xl:px-16">
             <MentorSelection
               :search-query="mentorSearchQuery"
               :category="mentorCategory"
@@ -888,7 +891,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-else class="mx-auto w-full max-w-[790px] px-6 py-9">
+        <div v-else class="mx-auto w-full max-w-[760px] px-6 py-9">
           <template v-for="message in messages" :key="message.id">
             <div v-if="message.role === 'user'" class="mb-8 flex justify-end">
               <div class="max-w-[76%] rounded-xl bg-[#f5f5f5] px-4.5 py-3 text-[14px] leading-6 text-black">
@@ -954,7 +957,7 @@ onBeforeUnmount(() => {
         class="shrink-0 bg-white px-6 pb-3 pt-2"
       >
         <form
-          class="mx-auto w-full max-w-[790px] rounded-xl border border-[#e5e5e5] bg-white px-3 pb-2.5 pt-2.5 focus-within:border-[#a3a3a3]"
+          class="mx-auto w-full max-w-[760px] rounded-xl border border-[#e5e5e5] bg-white px-3 pb-2.5 pt-2.5 focus-within:border-[#a3a3a3]"
           @submit.prevent="sendMessage"
         >
           <label for="chat-input" class="sr-only">向导师提问</label>
@@ -1018,6 +1021,11 @@ onBeforeUnmount(() => {
         </p>
       </div>
     </main>
+
+    <MentorPortraitPanel
+      v-if="workspaceView === 'chat'"
+      :mentor="selectedMentor"
+    />
 
     <Teleport to="body">
       <Transition
