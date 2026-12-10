@@ -1,3 +1,5 @@
+import { withLocalMentorImage } from '@/data/mentorImages'
+
 export interface MentorSuggestion {
   eyebrow: string
   title: string
@@ -98,7 +100,7 @@ export async function fetchMajorMentors(): Promise<MentorProfile[]> {
   if (!Array.isArray(response.items) || response.items.length === 0) {
     throw new Error('后端导师目录为空，请确认 SQLite 数据库已完成导入')
   }
-  return response.items
+  return response.items.map(withLocalMentorImage)
 }
 
 export async function generateMentorProfile(payload: {
@@ -106,10 +108,11 @@ export async function generateMentorProfile(payload: {
   name: string
   style: string
 }): Promise<MentorProfile> {
-  return apiRequest<MentorProfile>('/mentors/generate', {
+  const mentor = await apiRequest<MentorProfile>('/mentors/generate', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+  return withLocalMentorImage(mentor)
 }
 
 export async function chatWithMentor(payload: {

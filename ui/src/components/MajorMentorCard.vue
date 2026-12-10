@@ -20,7 +20,7 @@ const emit = defineEmits<{
     <span
       class="absolute inset-0"
       role="img"
-      :aria-label="`${mentor.major}图片预留位置`"
+      :aria-label="`${mentor.major}导师封面`"
     >
       <img
         v-if="mentor.imageUrl"

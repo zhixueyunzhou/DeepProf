@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import DeepProfMark from '@/components/DeepProfMark.vue'
+import { getLocalMentorImageUrl } from '@/data/mentorImages'
+
+const heroImageUrl = getLocalMentorImageUrl('010101')
+const studyImageUrl = getLocalMentorImageUrl('020101') ?? heroImageUrl
 
 const capabilities = [
   {
@@ -125,25 +129,31 @@ const faqs = [
           <div
             class="relative aspect-[4/5] overflow-hidden rounded-xl border border-[#e5e5e5] bg-[#fafafa]"
             role="img"
-            aria-label="预留图片位置：DeepProf 学术导师与学习场景"
+            aria-label="DeepProf 哲学导师林知远的人物封面"
           >
+            <img
+              v-if="heroImageUrl"
+              :src="heroImageUrl"
+              alt=""
+              class="absolute inset-0 h-full w-full object-cover object-center"
+            />
             <span class="absolute left-4 top-4 rounded-full border border-[#e5e5e5] bg-white px-3 py-1 text-[9px] font-medium tracking-[0.12em] text-[#737373]">
               MENTOR PORTRAIT
             </span>
-            <span class="absolute inset-0 grid place-items-center">
+            <span v-if="!heroImageUrl" class="absolute inset-0 grid place-items-center">
               <span class="grid h-14 w-14 place-items-center rounded-full border border-dashed border-[#d4d4d4] bg-white text-[#a3a3a3]">
                 <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
                 </svg>
               </span>
             </span>
-            <span class="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[9px] font-medium tracking-[0.1em] text-[#a3a3a3]">
-              <span>IMAGE PLACEHOLDER</span>
-              <span>4:5</span>
+            <span class="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[9px] font-medium tracking-[0.1em] text-white">
+              <span class="rounded-full bg-black/45 px-2.5 py-1 backdrop-blur-sm">林知远 · 哲学导师</span>
+              <span class="rounded-full bg-black/45 px-2.5 py-1 backdrop-blur-sm">COVER 3:4</span>
             </span>
           </div>
           <figcaption class="px-3 pb-2 pt-3 text-[11px] leading-5 text-[#737373]">
-            导师肖像与学习场景预留位置
+            真实导师肖像，帮助你在进入对话前先认识这位同行者
           </figcaption>
         </figure>
       </section>
@@ -286,18 +296,24 @@ const faqs = [
 
             <figure class="mt-6 rounded-xl border border-[#e5e5e5] bg-white p-2">
               <div
-                class="grid aspect-[4/5] place-items-center rounded-xl border border-[#e5e5e5] bg-[#fafafa] text-[#a3a3a3]"
+                class="relative grid aspect-[4/5] place-items-center overflow-hidden rounded-xl border border-[#e5e5e5] bg-[#fafafa] text-[#a3a3a3]"
                 role="img"
-                aria-label="预留图片位置：DeepProf 学习场景"
+                aria-label="DeepProf 导师指导与学习场景"
               >
-                <span class="grid h-11 w-11 place-items-center rounded-full border border-dashed border-[#d4d4d4]">
+                <img
+                  v-if="studyImageUrl"
+                  :src="studyImageUrl"
+                  alt=""
+                  class="absolute inset-0 h-full w-full object-cover object-center"
+                />
+                <span v-else class="relative grid h-11 w-11 place-items-center rounded-full border border-dashed border-[#d4d4d4]">
                   <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
                   </svg>
                 </span>
               </div>
               <figcaption class="px-2 pb-1 pt-2.5 text-[10px] leading-5 text-[#737373]">
-                导学场景与学习成果预留位置
+                从真实问题出发，在持续对话中形成自己的学习路径
               </figcaption>
             </figure>
           </aside>

@@ -97,7 +97,7 @@ onBeforeUnmount(() => {
     <div class="mx-auto w-full">
       <div
         v-if="filteredMentors.length > 0"
-        class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+        class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
       >
         <MajorMentorCard
           v-for="mentor in visibleMentors"
