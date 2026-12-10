@@ -157,7 +157,7 @@ onBeforeUnmount(() => {
           enter-to-class="translate-y-0 scale-100 opacity-100"
         >
           <section
-            class="flex max-h-[calc(100vh-64px)] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border border-[#e5e5e5] bg-white"
+            class="flex h-[640px] max-h-[calc(100vh-64px)] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border border-[#e5e5e5] bg-white"
             role="dialog"
             aria-modal="true"
             aria-labelledby="system-settings-title"
